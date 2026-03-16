@@ -1,0 +1,78 @@
+from pydantic import BaseModel, Field
+from typing import List, Optional
+from datetime import datetime
+import uuid
+
+# User Models
+class User(BaseModel):
+    user_id: str
+    email: str
+    name: str
+    picture: Optional[str] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class UserSession(BaseModel):
+    user_id: str
+    session_token: str
+    expires_at: datetime
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+# Movie Models
+class Movie(BaseModel):
+    movie_id: str = Field(default_factory=lambda: f"movie_{uuid.uuid4().hex[:12]}")
+    tmdb_id: Optional[int] = None
+    title: str
+    overview: str
+    backdrop_path: str
+    poster_path: str
+    vote_average: float
+    release_date: str
+    genre_ids: List[int]
+    video_url: Optional[str] = None
+    video_filename: Optional[str] = None
+    uploaded_by: Optional[str] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class MovieCreate(BaseModel):
+    tmdb_id: int
+    title: str
+    overview: str
+    backdrop_path: str
+    poster_path: str
+    vote_average: float
+    release_date: str
+    genre_ids: List[int]
+
+# My List Models
+class MyListItem(BaseModel):
+    user_id: str
+    movie_id: str
+    tmdb_id: int
+    added_at: datetime = Field(default_factory=datetime.utcnow)
+
+class MyListAdd(BaseModel):
+    movie_id: str
+    tmdb_id: int
+
+# Continue Watching Models
+class ContinueWatchingItem(BaseModel):
+    user_id: str
+    movie_id: str
+    tmdb_id: int
+    progress: float = 0.0
+    watched_at: datetime = Field(default_factory=datetime.utcnow)
+
+class ContinueWatchingUpdate(BaseModel):
+    movie_id: str
+    tmdb_id: int
+    progress: float
+
+# Auth Models
+class SessionCreate(BaseModel):
+    session_id: str
+
+class SessionResponse(BaseModel):
+    user_id: str
+    email: str
+    name: str
+    picture: Optional[str] = None

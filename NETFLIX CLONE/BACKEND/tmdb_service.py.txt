@@ -1,0 +1,114 @@
+import aiohttp
+import os
+from typing import List, Dict, Optional
+
+TMDB_API_KEYS = [
+    "c8dea14dc917687ac631a52620e4f7ad",
+    "3cb41ecea3bf606c56552db3d17adefd"
+]
+
+TMDB_BASE_URL = "https://api.themoviedb.org/3"
+TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p"
+
+current_key_index = 0
+
+def get_api_key():
+    """Rotate API keys on rate limit"""
+    global current_key_index
+    return TMDB_API_KEYS[current_key_index % len(TMDB_API_KEYS)]
+
+def rotate_api_key():
+    """Switch to next API key"""
+    global current_key_index
+    current_key_index += 1
+
+async def fetch_tmdb_data(endpoint: str, params: Dict = None) -> Optional[Dict]:
+    """Fetch data from TMDB API with retry on rate limit"""
+    if params is None:
+        params = {}
+    
+    params["api_key"] = get_api_key()
+    url = f"{TMDB_BASE_URL}{endpoint}"
+    
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url, params=params) as response:
+                if response.status == 429:  # Rate limit
+                    rotate_api_key()
+                    params["api_key"] = get_api_key()
+                    async with session.get(url, params=params) as retry_response:
+                        if retry_response.status == 200:
+                            return await retry_response.json()
+                elif response.status == 200:
+                    return await response.json()
+                return None
+    except Exception as e:
+        print(f"TMDB API Error: {str(e)}")
+        return None
+
+async def get_trending_movies(page: int = 1) -> List[Dict]:
+    """Get trending movies"""
+    data = await fetch_tmdb_data("/trending/movie/week", {"page": page})
+    return data.get("results", []) if data else []
+
+async def get_top_rated_movies(page: int = 1) -> List[Dict]:
+    """Get top rated movies"""
+    data = await fetch_tmdb_data("/movie/top_rated", {"page": page})
+    return data.get("results", []) if data else []
+
+async def get_movies_by_genre(genre_id: int, page: int = 1) -> List[Dict]:
+    """Get movies by genre"""
+    data = await fetch_tmdb_data("/discover/movie", {"with_genres": genre_id, "page": page, "sort_by": "popularity.desc"})
+    return data.get("results", []) if data else []
+
+async def search_movies(query: str, page: int = 1) -> List[Dict]:
+    """Search movies"""
+    data = await fetch_tmdb_data("/search/movie", {"query": query, "page": page})
+    return data.get("results", []) if data else []
+
+async def get_movie_details(movie_id: int) -> Optional[Dict]:
+    """Get movie details by TMDB ID"""
+    return await fetch_tmdb_data(f"/movie/{movie_id}")
+
+def format_image_url(path: str, size: str = "original") -> str:
+    """Format TMDB image URL"""
+    if not path:
+        return ""
+    return f"{TMDB_IMAGE_BASE_URL}/{size}{path}"
+
+def format_movie_data(movie: Dict) -> Dict:
+    """Format TMDB movie data for frontend"""
+    return {
+        "id": movie.get("id"),
+        "tmdb_id": movie.get("id"),
+        "title": movie.get("title", ""),
+        "overview": movie.get("overview", ""),
+        "backdrop_path": format_image_url(movie.get("backdrop_path", ""), "original"),
+        "poster_path": format_image_url(movie.get("poster_path", ""), "w500"),
+        "vote_average": movie.get("vote_average", 0),
+        "release_date": movie.get("release_date", ""),
+        "genre_ids": movie.get("genre_ids", []),
+        "video_url": None  # Will be populated if user uploads video
+    }
+
+# Genre mapping
+GENRES = {
+    "action": 28,
+    "adventure": 12,
+    "animation": 16,
+    "comedy": 35,
+    "crime": 80,
+    "documentary": 99,
+    "drama": 18,
+    "family": 10751,
+    "fantasy": 14,
+    "history": 36,
+    "horror": 27,
+    "music": 10402,
+    "mystery": 9648,
+    "romance": 10749,
+    "scifi": 878,
+    "thriller": 53,
+    "war": 10752,
+    "western": 37
+}

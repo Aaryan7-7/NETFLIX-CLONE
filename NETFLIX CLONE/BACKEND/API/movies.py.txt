@@ -1,0 +1,70 @@
+from fastapi import APIRouter, HTTPException, Depends, Request
+from motor.motor_asyncio import AsyncIOMotorDatabase
+from typing import List
+from services.tmdb_service import (
+    get_trending_movies,
+    get_top_rated_movies,
+    get_movies_by_genre,
+    search_movies,
+    get_movie_details,
+    format_movie_data,
+    GENRES
+)
+from routes.auth import get_current_user
+
+router = APIRouter(prefix="/movies", tags=["movies"])
+
+def get_db() -> AsyncIOMotorDatabase:
+    from server import db
+    return db
+
+@router.get("/trending")
+async def get_trending(page: int = 1):
+    """Get trending movies"""
+    movies = await get_trending_movies(page)
+    return [format_movie_data(movie) for movie in movies]
+
+@router.get("/top-rated")
+async def get_top_rated(page: int = 1):
+    """Get top rated movies"""
+    movies = await get_top_rated_movies(page)
+    return [format_movie_data(movie) for movie in movies]
+
+@router.get("/category/{category}")
+async def get_by_category(category: str, page: int = 1):
+    """Get movies by category"""
+    genre_id = GENRES.get(category.lower())
+    if not genre_id:
+        raise HTTPException(status_code=404, detail="Category not found")
+    
+    movies = await get_movies_by_genre(genre_id, page)
+    return [format_movie_data(movie) for movie in movies]
+
+@router.get("/search")
+async def search(q: str, page: int = 1):
+    """Search movies"""
+    if not q:
+        return []
+    
+    movies = await search_movies(q, page)
+    return [format_movie_data(movie) for movie in movies]
+
+@router.get("/{movie_id}")
+async def get_movie(movie_id: int, db: AsyncIOMotorDatabase = Depends(get_db)):
+    """Get movie details"""
+    # Check if movie has uploaded video in our database
+    uploaded_movie = await db.movies.find_one({"tmdb_id": movie_id}, {"_id": 0})
+    
+    # Get details from TMDB
+    movie = await get_movie_details(movie_id)
+    if not movie:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    
+    formatted_movie = format_movie_data(movie)
+    
+    # Add uploaded video URL if exists
+    if uploaded_movie and uploaded_movie.get("video_url"):
+        formatted_movie["video_url"] = uploaded_movie["video_url"]
+        formatted_movie["movie_id"] = uploaded_movie["movie_id"]
+    
+    return formatted_movie

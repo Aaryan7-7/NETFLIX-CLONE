@@ -1,0 +1,84 @@
+import aiohttp
+from datetime import datetime, timezone, timedelta
+from typing import Optional, Dict
+from motor.motor_asyncio import AsyncIOMotorDatabase
+import uuid
+
+EMERGENT_AUTH_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
+
+async def exchange_session_id(session_id: str) -> Optional[Dict]:
+    """Exchange session_id for user data from Emergent Auth"""
+    try:
+        headers = {"X-Session-ID": session_id}
+        async with aiohttp.ClientSession() as session:
+            async with session.get(EMERGENT_AUTH_URL, headers=headers) as response:
+                if response.status == 200:
+                    return await response.json()
+                return None
+    except Exception as e:
+        print(f"Auth exchange error: {str(e)}")
+        return None
+
+async def create_or_update_user(db: AsyncIOMotorDatabase, user_data: Dict) -> Dict:
+    """Create new user or update existing one"""
+    email = user_data["email"]
+    
+    # Check if user exists
+    existing_user = await db.users.find_one({"email": email}, {"_id": 0})
+    
+    if existing_user:
+        # Update user data
+        await db.users.update_one(
+            {"email": email},
+            {"$set": {
+                "name": user_data["name"],
+                "picture": user_data.get("picture")
+            }}
+        )
+        return existing_user
+    else:
+        # Create new user
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        new_user = {
+            "user_id": user_id,
+            "email": email,
+            "name": user_data["name"],
+            "picture": user_data.get("picture"),
+            "created_at": datetime.now(timezone.utc)
+        }
+        await db.users.insert_one(new_user)
+        return {"user_id": user_id, "email": email, "name": user_data["name"], "picture": user_data.get("picture")}
+
+async def create_session(db: AsyncIOMotorDatabase, user_id: str, session_token: str) -> None:
+    """Create user session"""
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    await db.user_sessions.insert_one({
+        "user_id": user_id,
+        "session_token": session_token,
+        "expires_at": expires_at,
+        "created_at": datetime.now(timezone.utc)
+    })
+
+async def get_user_from_session(db: AsyncIOMotorDatabase, session_token: str) -> Optional[Dict]:
+    """Get user from session token"""
+    session = await db.user_sessions.find_one({"session_token": session_token})
+    if not session:
+        return None
+    
+    # Check expiry
+    expires_at = session["expires_at"]
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    
+    if expires_at < datetime.now(timezone.utc):
+        return None
+    
+    # Get user
+    user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
+    return user
+
+async def delete_session(db: AsyncIOMotorDatabase, session_token: str) -> None:
+    """Delete user session"""
+    await db.user_sessions.delete_one({"session_token": session_token})
